@@ -667,6 +667,35 @@ dialog { max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-ar
 .rule-notebook-practice .setting-item{display:block;margin:12px 0}
 .rule-notebook-practice .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 @media(max-width:560px){.rule-notebook-practice .row>*{flex:1 1 100%}.rule-notebook-practice textarea{font-size:16px}}
+
+/* LanguageTool writing assistant */
+.lt-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+.lt-toggle{display:flex;align-items:center;gap:8px;font-size:.9rem}
+.lt-toggle input{width:18px;height:18px;accent-color:var(--accent)}
+.lt-editor-wrap{position:relative;isolation:isolate;border:1px solid var(--line);border-radius:12px;background:var(--paper);overflow:hidden}
+.lt-highlight-layer{position:absolute;inset:0;z-index:0;padding:12px;overflow:hidden;white-space:pre-wrap;overflow-wrap:break-word;word-break:normal;font:inherit;line-height:1.4;color:var(--ink);pointer-events:none}
+.lt-highlight-layer .lt-error{border-radius:2px;cursor:pointer}
+.lt-highlight-layer .lt-spelling{ text-decoration:underline wavy #d33b36 2px;background:rgba(211,59,54,.10)}
+.lt-highlight-layer .lt-grammar{ text-decoration:underline wavy #d99a20 2px;background:rgba(217,154,32,.12)}
+.lt-highlight-layer .lt-style{ text-decoration:underline wavy #397bd6 2px;background:rgba(57,123,214,.12)}
+.lt-editor-wrap textarea{position:relative;z-index:1;display:block;margin:0;border:0!important;border-radius:0!important;background:transparent!important;color:transparent!important;-webkit-text-fill-color:transparent;caret-color:var(--ink);resize:vertical;line-height:1.4}
+.lt-editor-wrap textarea::selection{background:rgba(80,130,220,.28);-webkit-text-fill-color:transparent}
+.lt-popup{margin:10px 0;padding:13px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.lt-popup[hidden]{display:none}
+.lt-chip{display:inline-block;margin:4px 5px 4px 0;padding:6px 10px;border:1px solid var(--accent);border-radius:20px;background:var(--paper);color:var(--ink);font:inherit;font-size:.88rem}
+
+.lt-corrected-card{margin-top:12px;padding:13px;border:1px solid var(--good);border-radius:12px;background:var(--goodbg);color:var(--ink)}
+.lt-corrected-card h3{margin:0 0 8px;font-size:1rem}.lt-corrected-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;margin:8px 0 12px}.lt-corrected-actions{display:flex;flex-wrap:wrap;gap:8px}
+.lt-summary-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:12px 0}
+.lt-summary-tile{padding:10px;background:var(--paper);border:1px solid var(--line);border-radius:10px}
+.lt-summary-tile strong{display:block;font-size:1.35rem}
+.lt-error-row{padding:9px 0;border-bottom:1px solid var(--line)}
+.lt-error-row:last-child{border:0}
+.lt-history-row{padding:10px 0;border-bottom:1px solid var(--line)}
+.lt-history-row p{margin:3px 0}
+.lt-status{min-height:1.4em}
+@media(max-width:520px){.lt-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.lt-toolbar .btn{flex:1 1 100%}}
+
 </style>
 <style>audio[hidden]{display:none}section.sheet audio{max-width:100%;width:28rem}</style>
 <style>
@@ -6547,6 +6576,7 @@ var WRITING_LESSONS=[
 ];
 /* ---------- Writing Practice ---------- */
 var writingState=ld("writing_v1");
+var writingGrammarHistory=Array.isArray(writingState.grammarHistory)?writingState.grammarHistory:[];
 var writingCategories=["Email Writing","Letter Writing","Paragraph Writing","Small Story Writing"];
 var writingPref=Object.assign({category:0,level:0,lesson:0,mode:0},writingState.settings);
 var writingDrafts=Object.assign(Object.create(null),writingState.drafts);
@@ -6561,7 +6591,7 @@ var writingCommonCorrections={
  seperate:"separate",sucess:"success",tommorow:"tomorrow",writting:"writing"
 };
 function saveWriting(){
- sv("writing_v1",{settings:writingPref,drafts:writingDrafts,pending:Array.from(writingPending),accepted:Array.from(writingAccepted),corrections:Array.from(writingCorrections)});
+ sv("writing_v1",{settings:writingPref,drafts:writingDrafts,pending:Array.from(writingPending),accepted:Array.from(writingAccepted),corrections:Array.from(writingCorrections),grammarHistory:writingGrammarHistory});
 }
 function writingTokens(value){
  return value.matchAll(/\p{L}+(?:['’]\p{L}+)*/gu);
@@ -6870,9 +6900,219 @@ function renderWritingFree(form,result,topic,targets,draft,level,model,memory){
   }
   draft.elapsed=elapsed;draft.text=editor.value;delete draft.checked;delete draft.wpm;
   saveWriting();updateCount();result.replaceChildren();
+  if(typeof ltMatches!=="undefined"){ltMatches=[];ltRender();ltPopup.hidden=true;ltStatus.textContent=editor.value.trim()?"Draft changed. Select Check Text to refresh LanguageTool suggestions.":"";}
  };
  updateCount();
- form.appendChild(editor);form.appendChild(counter);
+ /* LanguageTool uses the official public endpoint. Its published terms prohibit
+    automated requests, so checks are user-initiated with this explicit button. */
+ var ltToolbar=el("div","lt-toolbar"),ltCheck=btn("btn g","Check Text",function(){runLanguageTool(false);});
+ var ltSubmit=btn("btn","Submit & Analyze",function(){runLanguageTool(true);});
+ var ltExplain=el("label","lt-toggle"),ltExplainInput=el("input");
+ ltExplainInput.type="checkbox";ltExplainInput.checked=false;
+ ltExplain.appendChild(ltExplainInput);ltExplain.appendChild(document.createTextNode("Explanation Mode"));
+ var ltStatus=el("p","note lt-status");ltStatus.setAttribute("role","status");
+ var ltPrivacy=el("p","note","When you select Check Text or Submit & Analyze, this writing is sent to LanguageTool for proofreading. See ");var ltLink=el("a","","LanguageTool");ltLink.href="https://languagetool.org";ltLink.target="_blank";ltLink.rel="noopener";ltPrivacy.appendChild(ltLink);ltPrivacy.appendChild(document.createTextNode(" for service information. Checks are manual because the free public API asks clients not to send automated requests."));
+ var ltWrap=el("div","lt-editor-wrap"),ltLayer=el("div","lt-highlight-layer");
+ ltLayer.setAttribute("aria-hidden","true");
+ ltWrap.appendChild(ltLayer);ltWrap.appendChild(editor);
+ form.appendChild(ltToolbar);ltToolbar.appendChild(ltCheck);ltToolbar.appendChild(ltSubmit);ltToolbar.appendChild(ltExplain);
+ form.appendChild(ltPrivacy);form.appendChild(ltWrap);form.appendChild(counter);form.appendChild(ltStatus);
+ var ltPopup=el("section","lt-popup");ltPopup.hidden=true;ltPopup.setAttribute("aria-live","polite");form.appendChild(ltPopup);
+ var ltMatches=[],ltRequest=0,ltLastCheckedText="",ltHistory=writingGrammarHistory;
+ function ltEscape(value){return String(value).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c];});}
+ function ltKind(match){
+  var id=(match.rule&&match.rule.category&&match.rule.category.id||"").toUpperCase();
+  var name=(match.rule&&match.rule.category&&match.rule.category.name||"").toLowerCase();
+  var issue=(match.rule&&match.rule.issueType||"").toLowerCase();
+  if(issue==="misspelling"||id==="TYPOS"||/spell/.test(name))return "spelling";
+  if(id==="STYLE"||id==="REDUNDANCY"||id==="TYPOGRAPHY"||/style|typograph/.test(name))return "style";
+  return "grammar";
+ }
+ function ltLabel(kind){return kind==="spelling"?"Spelling":kind==="style"?"Style / Structure":"Grammar / Punctuation";}
+ function ltRender(){
+  var text=editor.value,valid=ltMatches.filter(function(m){return m.offset>=0&&m.length>0&&m.offset+m.length<=text.length;}).slice().sort(function(a,b){return a.offset-b.offset||b.length-a.length;});
+  var out="",pos=0;
+  valid.forEach(function(m,i){
+   if(m.offset<pos)return;
+   out+=ltEscape(text.slice(pos,m.offset));
+   var kind=ltKind(m),cls=kind==="spelling"?"lt-spelling":kind==="style"?"lt-style":"lt-grammar";
+   out+='<span class="lt-error '+cls+'" data-lt-index="'+i+'">'+ltEscape(text.slice(m.offset,m.offset+m.length))+'</span>';
+   pos=m.offset+m.length;
+  });
+  out+=ltEscape(text.slice(pos));
+  ltLayer.innerHTML=out.replace(/\n/g,"<br>")+(text.endsWith("\n")?"<br>":"");
+  ltLayer.scrollTop=editor.scrollTop;ltLayer.scrollLeft=editor.scrollLeft;
+ }
+ function ltExplainFor(match,kind){
+  var rule=match.rule||{},cat=rule.category||{};
+  var explanation=rule.description||match.message||"LanguageTool identified a possible issue in this passage.";
+  var principle="";
+  if(kind==="spelling")principle="Logic of English connection: check the phonograms (the letters representing sounds), syllable pattern, and any applicable spelling rule. The API result alone does not identify which phonogram rule applies.";
+  else if(kind==="grammar")principle="Logic of English connection: read the whole sentence and check how the words function together. This is a grammar or punctuation observation, not necessarily a phonogram spelling rule.";
+  else principle="Logic of English connection: reread the sentence for clarity and structure. Style suggestions are optional and may reflect a preference rather than an error.";
+  return {description:explanation,category:cat.name||ltLabel(kind),principle:principle,ruleId:rule.id||"Not supplied"};
+ }
+ function ltOpenPopup(index){
+  var m=ltMatches[index];if(!m)return;
+  var kind=ltKind(m),detail=ltExplainFor(m,kind);
+  ltPopup.replaceChildren();
+  ltPopup.appendChild(el("strong","",ltLabel(kind)+" · "+(m.rule&&m.rule.id||"LanguageTool")));
+  ltPopup.appendChild(el("p","",m.message||"Possible issue detected."));
+  var chips=el("div");
+  (m.replacements||[]).slice(0,6).forEach(function(rep){
+   var chip=btn("lt-chip",rep.value,function(){ltFix(m,rep.value);});
+   chips.appendChild(chip);
+  });
+  if(chips.childElementCount){ltPopup.appendChild(el("p","note","Suggested replacements"));ltPopup.appendChild(chips);}
+  ltPopup.appendChild(btn("btn","Fix",function(){var rep=m.replacements&&m.replacements[0];if(rep)ltFix(m,rep.value);}));
+  if(ltExplainInput.checked){
+   var details=el("details","");details.open=true;
+   details.appendChild(el("summary","","Why this was flagged"));
+   details.appendChild(el("p","",detail.description));
+   details.appendChild(el("p","note","Category: "+detail.category+" · Rule: "+detail.ruleId));
+   details.appendChild(el("p","note",detail.principle));
+   ltPopup.appendChild(details);
+  }
+  ltPopup.hidden=false;
+  ltPopup.scrollIntoView({block:"nearest",behavior:"smooth"});
+ }
+ function ltFix(match,replacement){
+  var start=match.offset,end=start+match.length;
+  editor.setRangeText(replacement,start,end,"end");
+  editor.dispatchEvent(new Event("input",{bubbles:true}));
+  ltPopup.hidden=true;runLanguageTool(false);
+ }
+ function ltBuildCorrectedText(text,matches){
+  var edits=(matches||[]).filter(function(m){
+   return Number.isInteger(m.offset)&&Number.isInteger(m.length)&&m.offset>=0&&m.length>0&&
+    m.offset+m.length<=text.length&&m.replacements&&m.replacements.length&&
+    typeof m.replacements[0].value==="string";
+  }).slice().sort(function(a,b){return a.offset-b.offset||b.length-a.length;});
+  var output="",position=0,applied=0;
+  edits.forEach(function(m){
+   if(m.offset<position)return;
+   output+=text.slice(position,m.offset)+m.replacements[0].value;
+   position=m.offset+m.length;applied++;
+  });
+  output+=text.slice(position);
+  return {text:output,applied:applied};
+ }
+ function ltRenderCorrectedVersion(text,matches){
+  var built=ltBuildCorrectedText(text,matches);
+  var card=el("section","lt-corrected-card");
+  card.appendChild(el("h3","","Suggested corrected version"));
+  card.appendChild(el("p","note",built.applied?
+   built.applied+" suggested change(s) applied to create this draft. Review the meaning before using it.":
+   "No replacement suggestions were supplied. Review the underlined issues above."));
+  card.appendChild(el("div","lt-corrected-text",built.text));
+  if(built.applied){
+   var actions=el("div","lt-corrected-actions");
+   actions.appendChild(btn("btn","Use corrected version",function(){
+    editor.value=built.text;editor.dispatchEvent(new Event("input",{bubbles:true}));
+    ltStatus.textContent="Corrected draft placed in the editor. Check it again before submitting.";
+    editor.focus();
+   }));
+   actions.appendChild(btn("btn g","Copy corrected version",function(){
+    if(navigator.clipboard&&navigator.clipboard.writeText){
+     navigator.clipboard.writeText(built.text).then(function(){ltStatus.textContent="Corrected version copied.";})
+      .catch(function(){ltStatus.textContent="Copy was blocked by the browser. Select and copy the corrected text manually.";});
+    }else ltStatus.textContent="Clipboard access is unavailable. Select and copy the corrected text manually.";
+   }));
+   card.appendChild(actions);
+  }
+  result.appendChild(card);
+ }
+ function ltRenderSummary(data,text){
+  var matches=data.matches||[],words=Array.from(writingTokens(text)).length;
+  var unique=matches.length,accuracy=words?Math.max(0,Math.round((1-Math.min(words,unique)/words)*100)):100;
+  var counts={spelling:0,grammar:0,style:0};
+  matches.forEach(function(m){counts[ltKind(m)]++;});
+  var card=el("section","writing-result");
+  card.appendChild(el("h3","","Writing Error Summary"));
+  var grid=el("div","lt-summary-grid");
+  [["Words",words],["Errors",unique],["Accuracy",accuracy+"%"],["Spelling",counts.spelling]].forEach(function(item){
+   var tile=el("div","lt-summary-tile");tile.appendChild(el("span","note",item[0]));tile.appendChild(el("strong","",String(item[1])));grid.appendChild(tile);
+  });
+  card.appendChild(grid);
+  card.appendChild(el("p","note","Grammar / punctuation: "+counts.grammar+" · Style / structure: "+counts.style));
+  var list=el("div");
+  matches.forEach(function(m){
+   var before=text.slice(m.offset,m.offset+m.length),replacement=m.replacements&&m.replacements[0]&&m.replacements[0].value;
+   var row=el("div","lt-error-row");
+   row.appendChild(el("strong","",ltLabel(ltKind(m))));
+   row.appendChild(el("p","",before+" → "+(replacement||"No suggested replacement")));
+   row.appendChild(el("p","note",m.message||""));
+   list.appendChild(row);
+  });
+  if(matches.length)card.appendChild(list);else card.appendChild(el("p","", "No LanguageTool issues found."));
+  result.replaceChildren(card);
+  ltRenderCorrectedVersion(text,matches);  return {words:words,errors:unique,accuracy:accuracy,counts:counts};
+ }
+ function ltSaveHistory(text,stats){
+  var entry={id:Date.now()+"-"+Math.random().toString(36).slice(2,7),date:new Date().toISOString(),words:stats.words,errors:stats.errors,accuracy:stats.accuracy,preview:text.slice(0,180),text:text};
+  ltHistory.unshift(entry);ltHistory=ltHistory.slice(0,50);writingGrammarHistory=ltHistory;saveWriting();renderLtHistory();
+ }
+ function renderLtHistory(){
+  var old=form.querySelector(".lt-history");if(old)old.remove();
+  var box=el("details","sheet lt-history");box.appendChild(el("summary","","Writing Progress History ("+ltHistory.length+")"));
+  if(!ltHistory.length)box.appendChild(el("p","note","Submitted writing checks will appear here."));
+  ltHistory.forEach(function(entry){
+   var row=el("div","lt-history-row");
+   row.appendChild(el("strong","",new Date(entry.date).toLocaleString()));
+   row.appendChild(el("p","note",entry.words+" words · "+entry.errors+" errors · "+entry.accuracy+"% accuracy"));
+   row.appendChild(el("p","",entry.preview));
+   row.appendChild(btn("btn g s","Reload",function(){editor.value=entry.text;editor.dispatchEvent(new Event("input",{bubbles:true}));ltMatches=[];ltRender();ltStatus.textContent="Past writing loaded. Select Check Text to analyze it again.";}));
+   box.appendChild(row);
+  });
+  box.appendChild(btn("btn g s","Clear history",function(){
+   if(!window.confirm("Clear all Writing Progress History entries?"))return;
+   ltHistory=[];writingGrammarHistory=[];saveWriting();renderLtHistory();
+  }));
+  form.appendChild(box);
+ }
+ async function runLanguageTool(submit){
+  var text=editor.value.trim();
+  if(!text){ltStatus.textContent="Write something before checking.";return;}
+  if(!navigator.onLine){ltStatus.textContent="You are offline. Your draft is still saved locally; reconnect to use LanguageTool.";return;}
+  if(text.length>20000){ltStatus.textContent="LanguageTool's public endpoint accepts up to 20 KB per request. Shorten this text before checking.";return;}
+  var request=++ltRequest;
+  ltCheck.disabled=true;ltSubmit.disabled=true;ltStatus.textContent="Checking with LanguageTool…";
+  try{
+   var body=new URLSearchParams();body.set("text",text);body.set("language","en-US");
+   var response=await fetch("https://api.languagetool.org/v2/check",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:body.toString()});
+   if(!response.ok)throw new Error("HTTP "+response.status);
+   var data=await response.json();if(request!==ltRequest)return;
+   ltMatches=data.matches||[];ltLastCheckedText=text;ltRender();
+   ltStatus.textContent=ltMatches.length?ltMatches.length+" possible issue(s) found. Tap the underlined text to see suggestions.":"LanguageTool found no issues.";
+   if(!submit){result.replaceChildren();ltRenderCorrectedVersion(text,ltMatches);}   if(submit){
+    var stats=ltRenderSummary(data,text);ltSaveHistory(text,stats);
+    var misspellings=new Map(),seen=new Set();
+    ltMatches.forEach(function(m){
+     if(ltKind(m)!=="spelling"||!m.replacements||!m.replacements.length)return;
+     var wrong=writingKey(text.slice(m.offset,m.offset+m.length)),correct=writingKey(m.replacements[0].value);
+     if(!/^[a-z]{2,}$/.test(wrong)||!/^[a-z]{2,}$/.test(correct)||seen.has(wrong)||wrong===correct)return;
+     seen.add(wrong);misspellings.set(correct,wrong);
+    });
+    if(misspellings.size)saveWritingMistakes(misspellings,level,text);
+    ltStatus.textContent+=" Submitted writing saved to history; spelling mistakes synced to Mistake Review.";
+   }
+  }catch(error){
+   if(request!==ltRequest)return;
+   ltStatus.textContent=!navigator.onLine?"You are offline. Reconnect to check; your draft remains saved.":"LanguageTool is temporarily unavailable ("+error.message+"). Try again later.";
+  }finally{
+   if(request===ltRequest){ltCheck.disabled=false;ltSubmit.disabled=false;}
+  }
+ }
+ editor.addEventListener("scroll",function(){ltLayer.scrollTop=editor.scrollTop;ltLayer.scrollLeft=editor.scrollLeft;});
+ editor.addEventListener("click",function(){
+  if(!ltMatches.length||ltLastCheckedText!==editor.value)return;
+  var pos=editor.selectionStart,matches=ltMatches.map(function(m,i){return {m:m,i:i};}).filter(function(x){return pos>=x.m.offset&&pos<=x.m.offset+x.m.length;});
+  if(matches.length)ltOpenPopup(matches[0].i);
+ });
+ ltExplainInput.onchange=function(){if(!ltPopup.hidden){var idx=ltMatches.findIndex(function(m){return editor.selectionStart>=m.offset&&editor.selectionStart<=m.offset+m.length;});if(idx>=0)ltOpenPopup(idx);}};
+ ltCheck.onclick=function(){runLanguageTool(false);};
+ ltSubmit.onclick=function(){runLanguageTool(true);};
+ renderLtHistory();ltRender();
  writingSubmit(form,memory?"Check my answer":"Check spelling");
  function grade(save){
   var known=writingDictionary(),unknown=new Map(),errors=new Map();
